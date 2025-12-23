@@ -1,0 +1,123 @@
+﻿<div style="max-width: 720px;">
+    <h2>Маршрут по аудиториям</h2>
+
+    <div>
+        <label>Откуда:</label><br />
+        <input id="from" value="203" />
+    </div>
+
+    <div style="margin-top:8px;">
+        <label>Куда:</label><br />
+        <input id="to" value="1203" />
+    </div>
+
+    <button style="margin-top:12px;" onclick="buildRoute()">Построить маршрут</button>
+
+    <pre id="out" style="margin-top:12px; background:#111; color:#0f0; padding:10px;"></pre>
+
+    <hr style="margin:18px 0;" />
+
+    <div style="display:flex; align-items:center; gap:10px;">
+        <h3 style="margin:0;">История запросов</h3>
+        <button onclick="clearHistory()">Очистить</button>
+    </div>
+
+    <div id="history" style="margin-top:10px;"></div>
+</div>
+
+<script>
+    async function buildRoute() {
+      const from = document.getElementById('from').value.trim();
+      const to = document.getElementById('to').value.trim();
+      const out = document.getElementById('out');
+
+      out.textContent = 'Считаю...';
+
+      const resp = await fetch(`/api/routes/path?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+      if (!resp.ok) {
+        const txt = await resp.text();
+        out.textContent = `Ошибка ${resp.status}: ` + txt;
+        await loadHistory();
+        return;
+      }
+
+      const data = await resp.json();
+      out.textContent =
+        `Путь: ${data.path.join(' -> ')}\n` +
+        `Стоимость: ${data.totalCost}`;
+
+      await loadHistory();
+    }
+
+    function formatUtc(isoUtc) {
+      const d = new Date(isoUtc);
+      return d.toLocaleString(); // покажет в локальном времени
+    }
+
+    function escapeHtml(s) {
+      return (s ?? "").replace(/[&<>"']/g, m => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;"
+      }[m]));
+    }
+
+    async function loadHistory() {
+      const host = document.getElementById('history');
+      host.innerHTML = 'Загружаю...';
+
+      const resp = await fetch('/api/history?take=15');
+      if (!resp.ok) {
+        host.innerHTML = 'Не удалось загрузить историю.';
+        return;
+      }
+
+      const items = await resp.json();
+      if (!items.length) {
+        host.innerHTML = '<em>История пустая</em>';
+        return;
+      }
+
+      host.innerHTML = items.map(x => {
+        const title = `${escapeHtml(x.fromCode)} → ${escapeHtml(x.toCode)} (${formatUtc(x.requestedAtUtc)})`;
+        const status = x.success
+          ? `<span style="color:green;">OK</span> (cost=${x.totalCost})`
+          : `<span style="color:#c00;">FAIL</span> (${escapeHtml(x.errorMessage || 'ошибка')})`;
+
+        const path = x.success && x.pathText ? `<div style="margin-top:4px; color:#333;">${escapeHtml(x.pathText)}</div>` : '';
+
+        return `
+          <div style="border:1px solid #ddd; padding:10px; border-radius:8px; margin-bottom:8px;">
+            <div style="display:flex; justify-content:space-between; gap:10px;">
+              <div>
+                <div><strong>${title}</strong></div>
+                <div style="margin-top:4px;">${status}</div>
+                ${path}
+              </div>
+              <div style="display:flex; flex-direction:column; gap:6px;">
+                <button onclick="repeatQuery('${escapeHtml(x.fromCode)}','${escapeHtml(x.toCode)}')">Повторить</button>
+                <button onclick="deleteHistory(${x.id})">Удалить</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function repeatQuery(from, to) {
+      document.getElementById('from').value = from;
+      document.getElementById('to').value = to;
+      buildRoute();
+    }
+
+    async function deleteHistory(id) {
+      await fetch(`/api/history/${id}`, { method: 'DELETE' });
+      await loadHistory();
+    }
+
+    async function clearHistory() {
+      await fetch('/api/history/clear', { method: 'DELETE' });
+      await loadHistory();
+    }
+
+    // при открытии страницы
+    loadHistory();
+</script>
